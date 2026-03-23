@@ -12,24 +12,30 @@ echo "════════════════════════�
 # ── 1. Upgrade pip ──────────────────────────────────────────
 python -m pip install --upgrade pip
 
-# ── 2. Install HuggingFace Transformers + Accelerate ────────
-echo "▸ Installing HuggingFace Transformers …"
-pip install transformers accelerate sentencepiece protobuf
-
-# ── 3. Install vLLM ─────────────────────────────────────────
+# ── 2. Install vLLM (installs PyTorch as a dependency) ──────
 #    vLLM ships its own CUDA kernels; pip install is enough
 #    for standard CUDA 11.8 / 12.x environments.
 echo "▸ Installing vLLM …"
 pip install vllm
 
+# ── 3. Install HuggingFace ecosystem & Analysis Tools ───────
+echo "▸ Installing HuggingFace ecosystem & Analysis Tools …"
+pip install transformers accelerate sentencepiece protobuf bitsandbytes pandas matplotlib seaborn
+
 # ── 4. Download model weights ───────────────────────────────
 #    huggingface-cli is part of the transformers install.
 #    Weights are cached under $HF_HOME (default: ~/.cache/huggingface).
-echo "▸ Downloading Qwen2.5-7B-Instruct …"
-huggingface-cli download Qwen/Qwen2.5-7B-Instruct
 
-echo "▸ Downloading Llama-3.2-8B-Instruct …"
-huggingface-cli download meta-llama/Llama-3.2-8B-Instruct
+if [ -f ".env" ]; then
+    echo "▸ Found .env file, sourcing it for HF_TOKEN …"
+    export $(grep -v '^#' .env | xargs)
+fi
+
+echo "▸ Downloading Qwen2.5-7B-Instruct-bnb-4bit …"
+hf download unsloth/Qwen2.5-7B-Instruct-bnb-4bit
+
+echo "▸ Downloading Meta-Llama-3.1-8B-Instruct-bnb-4bit …"
+hf download unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit
 
 echo ""
 echo "✅  Setup complete.  Run the benchmark with:"

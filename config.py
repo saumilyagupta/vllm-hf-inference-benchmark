@@ -9,8 +9,8 @@ from __future__ import annotations
 # Model registry
 # ─────────────────────────────────────────────────────────────
 MODEL_MAP: dict[str, str] = {
-    "qwen":  "Qwen/Qwen2.5-7B-Instruct",
-    "llama": "meta-llama/Llama-3.2-8B-Instruct",
+    "qwen":  "unsloth/Qwen2.5-7B-Instruct-bnb-4bit",
+    "llama": "unsloth/Meta-Llama-3.1-8B-Instruct-bnb-4bit",
 }
 
 # ─────────────────────────────────────────────────────────────
@@ -24,7 +24,7 @@ DTYPE: str          = "float16"  # fp16 throughout
 # ─────────────────────────────────────────────────────────────
 # vLLM-specific
 # ─────────────────────────────────────────────────────────────
-GPU_MEMORY_UTILIZATION: float = 0.90
+GPU_MEMORY_UTILIZATION: float = 0.70
 MAX_MODEL_LEN: int            = 2048
 
 # ─────────────────────────────────────────────────────────────

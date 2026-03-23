@@ -14,13 +14,19 @@ from typing import Any
 
 import torch
 
-from config import MAX_NEW_TOKENS, NUM_WARMUP, DTYPE
+from config import DTYPE
 from utils import print_section, format_chat, aggregate
 
 logger = logging.getLogger("benchmark.hf")
 
 
-def run_hf_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
+def run_hf_benchmark(
+    model_id: str, 
+    prompts: list[str],
+    max_tokens: int = 128,
+    temperature: float = 0.0,
+    num_warmup: int = 5
+) -> dict[str, Any]:
     """Run the HuggingFace Transformers benchmark.
 
     Args:
@@ -76,19 +82,20 @@ def run_hf_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
     ttft_list: list[float] = []
     throughput_list: list[float] = []
     errors: list[dict[str, str]] = []
+    responses_list: list[dict[str, Any]] = []
 
-    total = NUM_WARMUP + len(prompts)
+    total = num_warmup + len(prompts)
 
     for idx in range(total):
-        is_warmup = idx < NUM_WARMUP
+        is_warmup = idx < num_warmup
         prompt = prompts[idx % len(prompts)]
-        prompt_idx = idx - NUM_WARMUP + 1
-        tag = (f"[warmup {idx + 1}/{NUM_WARMUP}]" if is_warmup
+        prompt_idx = idx - num_warmup + 1
+        tag = (f"[warmup {idx + 1}/{num_warmup}]" if is_warmup
                else f"[bench {prompt_idx}/{len(prompts)}]")
 
         try:
-            ttft_ms, tps, n_tokens = _run_single_prompt(
-                model, tokenizer, prompt, TextIteratorStreamer
+            ttft_ms, tps, n_tokens, gen_text = _run_single_prompt(
+                model, tokenizer, prompt, TextIteratorStreamer, max_tokens, temperature
             )
         except torch.cuda.OutOfMemoryError:
             logger.error("%s GPU OOM on prompt %d, skipping.", tag, idx)
@@ -106,6 +113,12 @@ def run_hf_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
         else:
             ttft_list.append(ttft_ms)
             throughput_list.append(tps)
+            responses_list.append({
+                "prompt": prompt,
+                "response": gen_text.strip(),
+                "ttft_ms": round(ttft_ms, 2),
+                "throughput_tps": round(tps, 2)
+            })
             logger.debug("%s TTFT=%.1f ms  tok/s=%.1f  tokens=%d", tag, ttft_ms, tps, n_tokens)
             print(f"  {tag}  TTFT={ttft_ms:7.1f} ms  tok/s={tps:6.1f}")
 
@@ -113,6 +126,7 @@ def run_hf_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
         logger.warning("%d prompt(s) failed during HF benchmark", len(errors))
 
     result = aggregate(ttft_list, throughput_list, model_id, "hf")
+    result["generations"] = responses_list
     if errors:
         result["errors"] = errors
     return result
@@ -127,8 +141,10 @@ def _run_single_prompt(
     tokenizer: Any,
     prompt: str,
     TextIteratorStreamer: type,
-) -> tuple[float, float, int]:
-    """Run a single prompt and return (ttft_ms, tok_per_sec, num_tokens).
+    max_tokens: int,
+    temperature: float,
+) -> tuple[float, float, int, str]:
+    """Run a single prompt and return (ttft_ms, tok_per_sec, num_tokens, gen_text).
 
     Uses TextIteratorStreamer in a background thread to measure TTFT accurately.
     """
@@ -148,10 +164,14 @@ def _run_single_prompt(
         tokenizer, skip_prompt=True, skip_special_tokens=True
     )
 
+    do_sample = temperature > 0.0
+
     gen_kwargs = dict(
-        **inputs,
-        max_new_tokens=MAX_NEW_TOKENS,
-        do_sample=False,  # greedy
+        inputs=inputs.input_ids,
+        attention_mask=inputs.attention_mask,
+        max_new_tokens=max_tokens,
+        do_sample=do_sample,
+        temperature=temperature if do_sample else None,
         streamer=streamer,
     )
 
@@ -163,10 +183,13 @@ def _run_single_prompt(
 
     first_token_time = None
     num_output_tokens = 0
+    chunks = []
 
     for text_chunk in streamer:
         if first_token_time is None and len(text_chunk) > 0:
             first_token_time = time.perf_counter()
+        
+        chunks.append(text_chunk)
         num_output_tokens += len(
             tokenizer.encode(text_chunk, add_special_tokens=False)
         )
@@ -181,5 +204,6 @@ def _run_single_prompt(
     ttft_ms = (first_token_time - t_start) * 1000
     wall_s = t_end - t_start
     tps = num_output_tokens / wall_s if wall_s > 0 else 0.0
+    gen_text = "".join(chunks)
 
-    return ttft_ms, tps, num_output_tokens
+    return ttft_ms, tps, num_output_tokens, gen_text

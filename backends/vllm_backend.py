@@ -12,11 +12,7 @@ import time
 from typing import Any
 
 from config import (
-    MAX_NEW_TOKENS,
-    NUM_WARMUP,
-    TEMPERATURE,
     DTYPE,
-    GPU_MEMORY_UTILIZATION,
     MAX_MODEL_LEN,
 )
 from utils import print_section, format_chat, aggregate
@@ -24,7 +20,14 @@ from utils import print_section, format_chat, aggregate
 logger = logging.getLogger("benchmark.vllm")
 
 
-def run_vllm_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
+def run_vllm_benchmark(
+    model_id: str, 
+    prompts: list[str],
+    max_tokens: int = 128,
+    temperature: float = 0.0,
+    num_warmup: int = 5,
+    gpu_util: float = 0.70
+) -> dict[str, Any]:
     """Run the vLLM offline benchmark.
 
     Args:
@@ -54,15 +57,18 @@ def run_vllm_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
             dtype=DTYPE,
             trust_remote_code=True,
             max_model_len=MAX_MODEL_LEN,
-            gpu_memory_utilization=GPU_MEMORY_UTILIZATION,
+            gpu_memory_utilization=gpu_util,
+            quantization="bitsandbytes",
+            load_format="bitsandbytes",
+            enforce_eager=True,  # Safer on older GPUs with bnb logic
         )
     except Exception as exc:
         logger.error("Failed to initialise vLLM engine for %s: %s", model_id, exc)
         raise RuntimeError(f"vLLM engine init failed for {model_id}") from exc
 
     sampling = SamplingParams(
-        max_tokens=MAX_NEW_TOKENS,
-        temperature=TEMPERATURE,
+        max_tokens=max_tokens,
+        temperature=temperature,
     )
 
     # Get tokenizer for chat template
@@ -78,18 +84,19 @@ def run_vllm_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
     ttft_list: list[float] = []
     throughput_list: list[float] = []
     errors: list[dict[str, str]] = []
+    responses_list: list[dict[str, Any]] = []
 
-    total = NUM_WARMUP + len(prompts)
+    total = num_warmup + len(prompts)
 
     for idx in range(total):
-        is_warmup = idx < NUM_WARMUP
+        is_warmup = idx < num_warmup
         prompt = prompts[idx % len(prompts)]
-        prompt_idx = idx - NUM_WARMUP + 1
-        tag = (f"[warmup {idx + 1}/{NUM_WARMUP}]" if is_warmup
+        prompt_idx = idx - num_warmup + 1
+        tag = (f"[warmup {idx + 1}/{num_warmup}]" if is_warmup
                else f"[bench {prompt_idx}/{len(prompts)}]")
 
         try:
-            ttft_ms, tps, n_tokens = _run_single_prompt(
+            ttft_ms, tps, n_tokens, gen_text = _run_single_prompt(
                 llm, tokenizer, sampling, prompt
             )
         except Exception as exc:
@@ -103,6 +110,12 @@ def run_vllm_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
         else:
             ttft_list.append(ttft_ms)
             throughput_list.append(tps)
+            responses_list.append({
+                "prompt": prompt,
+                "response": gen_text.strip(),
+                "ttft_ms": round(ttft_ms, 2),
+                "throughput_tps": round(tps, 2)
+            })
             logger.debug("%s TTFT=%.1f ms  tok/s=%.1f  tokens=%d", tag, ttft_ms, tps, n_tokens)
             print(f"  {tag}  TTFT={ttft_ms:7.1f} ms  tok/s={tps:6.1f}")
 
@@ -110,6 +123,7 @@ def run_vllm_benchmark(model_id: str, prompts: list[str]) -> dict[str, Any]:
         logger.warning("%d prompt(s) failed during vLLM benchmark", len(errors))
 
     result = aggregate(ttft_list, throughput_list, model_id, "vllm")
+    result["generations"] = responses_list
     if errors:
         result["errors"] = errors
     return result
@@ -124,8 +138,8 @@ def _run_single_prompt(
     tokenizer: Any,
     sampling: Any,
     prompt: str,
-) -> tuple[float, float, int]:
-    """Run a single prompt through vLLM and return (ttft_ms, tok_per_sec, num_tokens).
+) -> tuple[float, float, int, str]:
+    """Run a single prompt through vLLM and return (ttft_ms, tok_per_sec, num_tokens, gen_text).
 
     Uses vLLM's internal RequestOutput.metrics for accurate TTFT when available,
     falling back to wall-clock time otherwise.
@@ -146,6 +160,7 @@ def _run_single_prompt(
 
     output = outputs[0]
     num_output_tokens = len(output.outputs[0].token_ids)
+    gen_text = output.outputs[0].text
     wall_s = t_end - t_start
 
     # Extract TTFT from vLLM internal metrics (graceful fallback)
@@ -163,4 +178,4 @@ def _run_single_prompt(
 
     tps = num_output_tokens / wall_s if wall_s > 0 else 0.0
 
-    return ttft_ms, tps, num_output_tokens
+    return ttft_ms, tps, num_output_tokens, gen_text

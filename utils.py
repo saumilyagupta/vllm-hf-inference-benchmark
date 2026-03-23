@@ -100,7 +100,7 @@ def check_gpu(device_id: int = 0) -> dict[str, Any]:
 
     # Read info BEFORE restricting visibility
     device_name = torch.cuda.get_device_name(device_id)
-    vram_bytes = torch.cuda.get_device_properties(device_id).total_mem
+    vram_bytes = torch.cuda.get_device_properties(device_id).total_memory
     vram_gb = vram_bytes / (1024 ** 3)
     cuda_version = torch.version.cuda or "unknown"
 

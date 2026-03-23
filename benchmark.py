@@ -44,8 +44,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--output", type=str, default=None,
-        help="Path to write JSON results (default: results_{framework}_{model}.json)",
+        help="Path to write JSON results (default: results/results_{framework}_{model}.json)",
     )
+    parser.add_argument("--max-tokens", type=int, default=MAX_NEW_TOKENS, help=f"Max generated tokens (default: {MAX_NEW_TOKENS})")
+    parser.add_argument("--temperature", type=float, default=TEMPERATURE, help=f"Sampling temperature (default: {TEMPERATURE})")
+    parser.add_argument("--warmup", type=int, default=NUM_WARMUP, help=f"Number of warmup runs (default: {NUM_WARMUP})")
+    parser.add_argument("--gpu-util", type=float, default=0.70, help="vLLM GPU memory utilization (default: 0.70)")
     parser.add_argument(
         "--verbose", action="store_true",
         help="Enable debug-level logging",
@@ -76,7 +80,16 @@ def main() -> None:
         prompts = get_all_prompts()
         domain_label = "all"
 
-    out_path = args.output or f"results_{args.framework}_{args.model}.json"
+    if args.output:
+        out_path = Path(args.output)
+    else:
+        out_dir = Path("results")
+        out_dir.mkdir(exist_ok=True, parents=True)
+        # Unique filename based on sweep parameters
+        t_str = f"t{args.temperature}"
+        w_str = f"w{args.warmup}"
+        m_str = f"m{args.max_tokens}"
+        out_path = out_dir / f"bench_{args.framework}_{args.model}_{t_str}_{w_str}_{m_str}.json"
 
     # ── Summary banner ──────────────────────────────────────
     print_section(f"Benchmark:  {args.framework.upper()}  ×  {args.model}")
@@ -84,10 +97,12 @@ def main() -> None:
     print(f"  Model ID:        {model_id}")
     print(f"  Domain:          {domain_label}")
     print(f"  Prompts:         {len(prompts)}")
-    print(f"  Max new tokens:  {MAX_NEW_TOKENS}")
-    print(f"  Warmup runs:     {NUM_WARMUP}")
-    print(f"  Temperature:     {TEMPERATURE}")
+    print(f"  Max new tokens:  {args.max_tokens}")
+    print(f"  Warmup runs:     {args.warmup}")
+    print(f"  Temperature:     {args.temperature}")
     print(f"  Dtype:           {DTYPE}")
+    if args.framework == "vllm":
+        print(f"  GPU Util:        {args.gpu_util}")
     print()
 
     # Show domain breakdown
@@ -101,9 +116,20 @@ def main() -> None:
     # ── Run benchmark ───────────────────────────────────────
     try:
         if args.framework == "vllm":
-            result = run_vllm_benchmark(model_id, prompts)
+            result = run_vllm_benchmark(
+                model_id, prompts, 
+                max_tokens=args.max_tokens, 
+                temperature=args.temperature, 
+                num_warmup=args.warmup,
+                gpu_util=args.gpu_util
+            )
         else:
-            result = run_hf_benchmark(model_id, prompts)
+            result = run_hf_benchmark(
+                model_id, prompts,
+                max_tokens=args.max_tokens, 
+                temperature=args.temperature, 
+                num_warmup=args.warmup
+            )
     except RuntimeError as exc:
         print(f"\n❌  Benchmark failed: {exc}\n", file=sys.stderr)
         sys.exit(1)
@@ -114,6 +140,12 @@ def main() -> None:
     # ── Persist results ─────────────────────────────────────
     result["domain"] = domain_label
     result["gpu"] = gpu_info
+    result["config"] = {
+        "max_tokens": args.max_tokens,
+        "temperature": args.temperature,
+        "num_warmup": args.warmup,
+        "gpu_util": args.gpu_util if args.framework == "vllm" else None
+    }
 
     Path(out_path).write_text(json.dumps(result, indent=2))
     print(f"\n💾  Results written to {out_path}\n")
