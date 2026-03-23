@@ -155,14 +155,16 @@ For both: `num_output_tokens / wall_time_seconds` (prompt tokens excluded).
 
 ### Optional: four-way snapshot (one config each)
 
-Handy for a quick table in a paper; fill after a single shared-config run. **Full sweep metrics** are in **Results & parameter sweep analysis** below (auto-generated).
+Handy for a quick table in a paper. **Full sweep metrics** are in **Results & parameter sweep analysis** below (auto-generated).
 
 | Model | Framework | TTFT mean (ms) | TTFT std (ms) | TTFT p50 (ms) | TTFT p99 (ms) | Throughput mean (tok/s) | Throughput std (tok/s) |
-|-------|-----------|----------------|---------------|---------------|---------------|-------------------------|------------------------|
-| Qwen2.5-7B-Instruct-bnb-4bit | vLLM | | | | | | |
-| Qwen2.5-7B-Instruct-bnb-4bit | HF | | | | | | |
-| Llama-3.1-8B-Instruct-bnb-4bit | vLLM | | | | | | |
-| Llama-3.1-8B-Instruct-bnb-4bit | HF | | | | | | |
+|-------|-----------|----------------:|--------------:|--------------:|--------------:|------------------------:|-----------------------:|
+| Qwen2.5-7B-Instruct-bnb-4bit | vLLM | 9224.94 | 2613.86 | 9924.39 | 12412.49 | 12.54 | 0.90 |
+| Qwen2.5-7B-Instruct-bnb-4bit | HF | 602.47 | 140.85 | 561.34 | 1354.57 | 13.24 | 1.27 |
+| Llama-3.1-8B-Instruct-bnb-4bit | vLLM | 49019.73 | 41415.01 | 45108.87 | 152646.65 | 12.89 | 0.66 |
+| Llama-3.1-8B-Instruct-bnb-4bit | HF | 628.98 | 131.14 | 622.77 | 988.18 | 11.97 | 1.40 |
+
+*Shared settings for the first three rows and **Llama · HF**: **temperature = 0.0**, **warmup = 5**, **max_tokens = 128** (`bench_*_t0.0_w5_m128.json`). There is **no** vLLM+Llama result at that setting in `results/`; **Llama · vLLM** values are from **t = 1.0**, **warmup = 10**, **max_tokens = 2048** (`bench_vllm_llama_t1.0_w10_m2048.json`) — not comparable to the other three rows.*
 
 ### Observations (fill in)
 
